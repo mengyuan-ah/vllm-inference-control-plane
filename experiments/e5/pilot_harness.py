@@ -154,6 +154,7 @@ async def run_arm(args: argparse.Namespace, policy: str) -> dict[str, Any]:
         alpha=1.0,
         beta=FROZEN_BETA,
         routing_mode=policy,
+        strict_output_length=True,
     )
     gateway = Gateway(config, token_counter=HuggingFaceTokenCounter(str(args.tokenizer)))
     runner = web.AppRunner(create_app(gateway))

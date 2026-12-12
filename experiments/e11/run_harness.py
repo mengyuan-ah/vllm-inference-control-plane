@@ -124,6 +124,7 @@ async def run_arm(spec, urls, tokenizer, output, source_commit, *, settings=None
                 backend_timeout=5,
                 lifecycle_enabled=True,
                 slowdown_enabled=spec["arm"] == "B",
+                strict_output_length=True,
             )
             gateway = Gateway(config, token_counter=Counter(tokenizer))
             front = await stack.enter_async_context(serve(create_app(gateway)))
@@ -201,7 +202,7 @@ async def run_arm(spec, urls, tokenizer, output, source_commit, *, settings=None
         write(output / "manifest.json", manifest)
         write(output / "requests.json", rows)
         write(output / "backend_samples.json", snapshots)
-        write(output / "detector.json", gateway.slowdown.events if gateway else [])
+        write(output / "detector.json", list(gateway.slowdown.events) if gateway else [])
         write(output / "lifecycle.json", gateway.tracker.lifecycle_events if gateway else [])
         write(output / "injection.json", [event for shim in shims for event in shim.events])
     if error:

@@ -5,6 +5,8 @@ import codecs
 import contextlib
 import json
 import time
+from collections import deque
+from collections.abc import Iterator, MutableMapping
 from typing import Any
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
@@ -33,6 +35,42 @@ class PrestreamFailure(Exception):
 
 class MidstreamFailure(Exception):
     pass
+
+
+class BoundedRecords(MutableMapping[str, RequestEnvelope]):
+    """FIFO-bounded request record store backed by collections.deque(maxlen=...)."""
+
+    def __init__(self, maxlen: int = 1000) -> None:
+        if maxlen <= 0:
+            raise ValueError("maxlen must be positive")
+        self._order: deque[str] = deque(maxlen=maxlen)
+        self._data: dict[str, RequestEnvelope] = {}
+
+    @property
+    def maxlen(self) -> int | None:
+        return self._order.maxlen
+
+    def __getitem__(self, key: str) -> RequestEnvelope:
+        return self._data[key]
+
+    def __setitem__(self, key: str, value: RequestEnvelope) -> None:
+        if key in self._data:
+            self._order.remove(key)
+        elif self._order.maxlen is not None and len(self._order) >= self._order.maxlen:
+            oldest = self._order.popleft()
+            self._data.pop(oldest, None)
+        self._order.append(key)
+        self._data[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self._data[key]
+        self._order.remove(key)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._order)
+
+    def __len__(self) -> int:
+        return len(self._data)
 
 
 class _IncrementalSSELineParser:
@@ -91,10 +129,14 @@ class Gateway:
             enforce_prediction=config.prediction_admission_mode == "enforce",
         )
         self.session: ClientSession | None = None
-        self.records: dict[str, RequestEnvelope] = {}
+        self.records: BoundedRecords = BoundedRecords(config.max_telemetry_entries)
         self.shadow_predictor = shadow_predictor
         self.lifecycle = ReplicaLifecycleManager(config, self.tracker)
-        self.slowdown = SlowReplicaDetector(self.tracker, config.slowdown_enabled)
+        self.slowdown = SlowReplicaDetector(
+            self.tracker,
+            config.slowdown_enabled,
+            max_events=config.max_telemetry_entries,
+        )
 
     async def start(self) -> None:
         self.session = ClientSession(timeout=ClientTimeout(total=self.config.backend_timeout))
@@ -187,7 +229,7 @@ class Gateway:
                 pass
         finally:
             envelope.routing_events.append(
-                {"event": "final_accounting", "state": await self.reconcile()}
+                {"event": "final_accounting", "state": await self._accounting_counters()}
             )
             try:
                 await response.write_eof()
@@ -354,15 +396,34 @@ class Gateway:
                     envelope.timing.first_forward = time.monotonic()
             envelope.timing.backend_complete = time.monotonic()
             if saw_stream_error:
-                raise MidstreamFailure("backend reported a stream error")
+                if saw_content:
+                    await reservation.release()
+                    await self.tracker.record_passive_failure(
+                        reservation.replica_id,
+                        self.config.passive_failure_threshold,
+                        expected=attempt_identity,
+                    )
+                    raise MidstreamFailure("backend reported a stream error")
+                raise PrestreamFailure("backend reported a stream error", attempt_identity)
             if not saw_content:
                 raise PrestreamFailure(
                     "backend ended before non-empty content", attempt_identity
                 )
-            if not saw_done or not saw_finish or envelope.final_usage is None:
+            if not saw_done or not saw_finish:
+                await reservation.release()
+                await self.tracker.record_passive_failure(
+                    reservation.replica_id,
+                    self.config.passive_failure_threshold,
+                    expected=attempt_identity,
+                )
                 raise MidstreamFailure("backend stream ended without complete termination")
-            if envelope.final_usage.get("completion_tokens") != envelope.max_tokens:
-                raise MidstreamFailure("backend stream usage length mismatch")
+            if self.config.strict_output_length:
+                if envelope.final_usage is None:
+                    await reservation.release()
+                    raise MidstreamFailure("backend stream missing final usage")
+                if envelope.final_usage.get("completion_tokens") != envelope.max_tokens:
+                    await reservation.release()
+                    raise MidstreamFailure("backend stream usage length mismatch")
             await reservation.release()
             if attempt_first_content is not None:
                 await self.slowdown.observe(
@@ -393,6 +454,9 @@ class Gateway:
             raise PrestreamFailure(str(exc), attempt_identity) from exc
         except PrestreamFailure:
             raise
+        except MidstreamFailure:
+            await reservation.release()
+            raise
         except Exception as exc:
             await reservation.release()
             if saw_content:
@@ -413,12 +477,17 @@ class Gateway:
             {"error": {"code": code, "gateway_request_id": request_id}}, status=status
         )
 
-    async def reconcile(self) -> dict[str, Any]:
+    async def _accounting_counters(self) -> dict[str, Any]:
         return {
             "routing_mode": self.config.routing_mode,
             "beta": self.config.beta,
             "queue": await self.admission.snapshot(),
             "replicas": await self.tracker.snapshot(),
+        }
+
+    async def reconcile(self) -> dict[str, Any]:
+        return {
+            **(await self._accounting_counters()),
             "lifecycle_events": await self.tracker.lifecycle_snapshot(),
             "lifecycle_manager": await self.lifecycle.snapshot(),
         }

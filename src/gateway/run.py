@@ -84,6 +84,8 @@ def config_from_env() -> GatewayConfig:
         recovery_success_threshold=env_int("GATEWAY_RECOVERY_SUCCESS_THRESHOLD", 4),
         inference_probe_timeout=env_float("GATEWAY_INFERENCE_PROBE_TIMEOUT", 2.0),
         inference_probe_max_tokens=env_int("GATEWAY_INFERENCE_PROBE_MAX_TOKENS", 1),
+        strict_output_length=env_bool("GATEWAY_STRICT_OUTPUT_LENGTH", False),
+        max_telemetry_entries=env_int("GATEWAY_MAX_TELEMETRY_ENTRIES", 1000),
     )
 
 

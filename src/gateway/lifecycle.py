@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
+from collections import deque
 from typing import Any
 
 from aiohttp import ClientError, ClientSession
@@ -26,7 +27,7 @@ class ReplicaLifecycleManager:
         self.session: ClientSession | None = None
         self.tasks: dict[str, asyncio.Task[None]] = {}
         self.probe_tasks: dict[str, asyncio.Task[None]] = {}
-        self.events: list[dict[str, Any]] = []
+        self.events: deque[dict[str, Any]] = deque(maxlen=config.max_telemetry_entries)
         self._closed = False
 
     async def start(self) -> None:
@@ -169,7 +170,7 @@ class ReplicaLifecycleManager:
     async def snapshot(self) -> dict[str, Any]:
         return {
             "enabled": self.config.lifecycle_enabled,
-            "events": [dict(event) for event in self.events],
+            "event_count": len(self.events),
             "tasks": sorted(name for name, task in self.tasks.items() if not task.done()),
             "probe_tasks": sorted(
                 name for name, task in self.probe_tasks.items() if not task.done()

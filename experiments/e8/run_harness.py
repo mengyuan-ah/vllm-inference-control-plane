@@ -101,6 +101,7 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
             routing_mode="round_robin",
             prediction_admission_mode=mode,
             prediction_admission_count_threshold=COUNT_THRESHOLD,
+            strict_output_length=True,
         ),
         token_counter=HuggingFaceTokenCounter(str(args.tokenizer)),
         prediction_admission_policy=CountAdmissionPolicy(COUNT_THRESHOLD),

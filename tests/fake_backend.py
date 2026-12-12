@@ -66,11 +66,24 @@ class FakeBackend:
                 "choices": [{"text": "hello", "finish_reason": None}],
                 "usage": None,
             }
-            final = {
-                "id": "fake",
-                "choices": [{"text": " world", "finish_reason": "length"}],
-                "usage": {"prompt_tokens": 2, "completion_tokens": 2, "total_tokens": 4},
-            }
+            if mode == "early_eos":
+                final = {
+                    "id": "fake",
+                    "choices": [{"text": "", "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3},
+                }
+            elif mode == "missing_usage":
+                final = {
+                    "id": "fake",
+                    "choices": [{"text": " world", "finish_reason": "stop"}],
+                    "usage": None,
+                }
+            else:
+                final = {
+                    "id": "fake",
+                    "choices": [{"text": " world", "finish_reason": "length"}],
+                    "usage": {"prompt_tokens": 2, "completion_tokens": 2, "total_tokens": 4},
+                }
             first_line = f"data: {json.dumps(first, separators=(',', ':'))}\n\n".encode()
             final_line = f"data: {json.dumps(final, separators=(',', ':'))}\n\n".encode()
             done_line = b"data: [DONE]\n\n"

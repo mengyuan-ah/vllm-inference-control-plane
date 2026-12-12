@@ -4,7 +4,8 @@ This directory is the compact evidence surface for the portfolio repository.
 
 - [`summaries/`](summaries) retains the final reports, independent audits, and provenance records
   needed to support claims made in the project README.
-- [`charts/`](charts) retains four presentation-quality figures from the single-replica study.
+- [`charts/`](charts) retains six presentation-quality figures covering the single-replica study
+  and Phase 2 overload/gray-failure mitigation experiments.
 
 This public repository intentionally excludes large raw request streams, server logs, repeated
 deployment snapshots, temporary packages, and provider-specific retention inventories. Those

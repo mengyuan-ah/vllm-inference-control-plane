@@ -100,6 +100,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             alpha=1.0,
             beta=FROZEN_BETA,
             routing_mode="round_robin",
+            strict_output_length=True,
         ),
         token_counter=HuggingFaceTokenCounter(str(args.tokenizer)),
     )

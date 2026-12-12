@@ -16,10 +16,16 @@ RECOVER_TTFT_S = 0.200
 
 
 class SlowReplicaDetector:
-    def __init__(self, tracker: ReplicaTracker, enabled: bool = False):
+    def __init__(
+        self,
+        tracker: ReplicaTracker,
+        enabled: bool = False,
+        *,
+        max_events: int = 1000,
+    ):
         self.tracker = tracker
         self.enabled = enabled
-        self.events: list[dict] = []
+        self.events: deque[dict] = deque(maxlen=max_events)
         self.samples: dict[str, deque] = {}
         self.epochs: dict[str, tuple] = {}
         self._lock = asyncio.Lock()

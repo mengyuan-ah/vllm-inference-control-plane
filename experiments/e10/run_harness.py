@@ -130,6 +130,7 @@ async def run(args: argparse.Namespace, *, tokenizer: Any | None = None) -> dict
             routing_mode="round_robin",
             prediction_admission_mode="disabled",
             lifecycle_enabled=True,
+            strict_output_length=True,
         )
         gateway = Gateway(config, token_counter=HuggingFaceTokenCounter(str(args.tokenizer)))
         runner = web.AppRunner(create_app(gateway))

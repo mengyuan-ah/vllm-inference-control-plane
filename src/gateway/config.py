@@ -45,6 +45,8 @@ class GatewayConfig:
     recovery_success_threshold: int = 4
     inference_probe_timeout: float = 2.0
     inference_probe_max_tokens: int = 1
+    strict_output_length: bool = False
+    max_telemetry_entries: int = 1000
 
     def __post_init__(self) -> None:
         for replica in self.replicas:
@@ -80,3 +82,5 @@ class GatewayConfig:
         }
         if any(value <= 0 for value in positive.values()):
             raise ValueError("lifecycle thresholds and timeouts must be positive")
+        if self.max_telemetry_entries <= 0:
+            raise ValueError("max_telemetry_entries must be positive")

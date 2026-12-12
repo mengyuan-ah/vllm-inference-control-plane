@@ -62,3 +62,28 @@ def test_launcher_rejects_invalid_boolean(monkeypatch) -> None:
         assert "GATEWAY_REPLICA2_ENABLED must be a boolean value" in str(exc)
     else:
         raise AssertionError("invalid boolean environment value was accepted")
+
+
+def test_gateway_and_demo_do_not_require_numpy_or_transformers_at_import() -> None:
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[1]
+    code = (
+        "import sys\n"
+        f"sys.path.insert(0, {str(repo_root)!r})\n"
+        "sys.modules['numpy'] = None\n"
+        "sys.modules['transformers'] = None\n"
+        "import gateway\n"
+        "import gateway.run\n"
+        "import gateway.tokenizers\n"
+        "import demo.run_demo\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr

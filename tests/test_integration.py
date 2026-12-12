@@ -347,3 +347,118 @@ async def test_empty_comment_and_heartbeat_events_do_not_release_prefill(integra
 def test_usage_event_is_valid_json() -> None:
     event = {"usage": {"prompt_tokens": 2, "completion_tokens": 2}}
     assert json.loads(json.dumps(event)) == event
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["early_eos", "missing_usage"])
+async def test_early_eos_and_missing_usage_complete_without_marking_replica_unhealthy(
+    integration_stack, mode: str
+) -> None:
+    client, gateway, fake1, fake2 = integration_stack
+    response = await client.post(
+        "/v1/completions",
+        json=payload(max_tokens=8, ignore_eos=False, test_mode=mode),
+        headers={"X-Request-Id": f"natural-{mode}"},
+    )
+    body = await response.read()
+
+    record = gateway.records[f"natural-{mode}"]
+    replica = gateway.tracker.replicas["replica1"]
+    assert response.status == 200
+    assert body.endswith(b"data: [DONE]\n\n")
+    assert b"backend_stream_failed" not in body
+    assert record.state is RequestState.COMPLETED
+    assert record.retry_count == 0
+    assert fake1.requests == 1 and fake2.requests == 0
+    assert replica.lifecycle is ReplicaLifecycle.HEALTHY
+    assert replica.passive_failures == 0
+
+
+@pytest.mark.asyncio
+async def test_strict_output_length_rejects_short_stream_without_passive_replica_failure(
+    integration_stack,
+) -> None:
+    from dataclasses import replace
+
+    client, gateway, _, _ = integration_stack
+    gateway.config = replace(gateway.config, strict_output_length=True)
+    response = await client.post(
+        "/v1/completions",
+        json=payload(max_tokens=8, test_mode="early_eos"),
+        headers={"X-Request-Id": "strict-eos"},
+    )
+    body = await response.read()
+
+    record = gateway.records["strict-eos"]
+    replica = gateway.tracker.replicas["replica1"]
+    assert response.status == 200
+    assert b"backend_stream_failed" in body
+    assert record.state is RequestState.FAILED
+    assert replica.lifecycle is ReplicaLifecycle.HEALTHY
+    assert replica.passive_failures == 0
+
+
+@pytest.mark.asyncio
+async def test_telemetry_collections_are_bounded_and_final_accounting_is_compact() -> None:
+    from collections import deque
+
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from gateway.app import Gateway, create_app
+    from gateway.config import GatewayConfig, ReplicaConfig
+    from tests.conftest import FixedCounter
+    from tests.fake_backend import FakeBackend
+
+    fake = FakeBackend("replica1")
+    server = TestServer(fake.app())
+    await server.start_server()
+    config = GatewayConfig(
+        replicas=(
+            ReplicaConfig(
+                "replica1",
+                str(server.make_url("")).rstrip("/"),
+                max_inflight=2,
+                degraded_max_inflight=1,
+                degraded_max_work=20_000,
+            ),
+        ),
+        slowdown_enabled=True,
+        max_telemetry_entries=3,
+    )
+    gateway = Gateway(config, token_counter=FixedCounter())
+    assert isinstance(gateway.lifecycle.events, deque)
+    assert isinstance(gateway.slowdown.events, deque)
+    assert gateway.records.maxlen == 3
+    assert gateway.lifecycle.events.maxlen == 3
+    assert gateway.slowdown.events.maxlen == 3
+
+    for idx in range(5):
+        gateway.lifecycle._event("active_health_probe", "replica1", seq=idx)
+    assert len(gateway.lifecycle.events) == 3
+    assert [event["seq"] for event in gateway.lifecycle.events] == [2, 3, 4]
+
+    client = TestClient(TestServer(create_app(gateway)))
+    await client.start_server()
+    try:
+        for idx in range(5):
+            response = await client.post(
+                "/v1/completions",
+                json=payload(),
+                headers={"X-Request-Id": f"bounded-{idx}"},
+            )
+            await response.read()
+        assert list(gateway.records.keys()) == ["bounded-2", "bounded-3", "bounded-4"]
+        assert len(gateway.slowdown.events) == 3
+        final_accounting = next(
+            item
+            for item in gateway.records["bounded-4"].routing_events
+            if item["event"] == "final_accounting"
+        )
+        assert "lifecycle_manager" not in final_accounting["state"]
+        assert "lifecycle_events" not in final_accounting["state"]
+        reconciled = await gateway.reconcile()
+        assert reconciled["lifecycle_manager"]["event_count"] == 3
+        assert "events" not in reconciled["lifecycle_manager"]
+    finally:
+        await client.close()
+        await server.close()
